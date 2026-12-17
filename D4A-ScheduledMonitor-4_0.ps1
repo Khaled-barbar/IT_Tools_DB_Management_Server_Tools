@@ -1,6 +1,6 @@
 #requires -Version 5.1
-# D4A-Monitor-Version: 7.13.0
-# D4A-Monitor-Release-Date: 2026-11-24
+# D4A-Monitor-Version: 7.13.1
+# D4A-Monitor-Release-Date: 2026-12-17
 # D4A-Monitor-Channel: d4a40
 # D4A-Monitor-Platform: 4.0
 
@@ -344,8 +344,8 @@ catch {
 }
 
 $script:ScriptPath = [string]$MyInvocation.MyCommand.Path
-$script:MonitorVersion = '7.13.0'
-$script:MonitorReleaseDate = '2026-11-24'
+$script:MonitorVersion = '7.13.1'
+$script:MonitorReleaseDate = '2026-12-17'
 # The release channel is embedded in the script so the Decide4Action 4.0
 # edition keeps its own update track even when it is deployed or vendored
 # under another filename such as D4A-ScheduledMonitor.ps1.
@@ -4806,6 +4806,31 @@ function Get-D4ADatabaseKeyCandidates {
             Add-D4AKeyCandidate -Key $fileValues['D4AKEY'] -IV $fileValues['D4AIV'] -Source ('environment file {0}' -f $environmentFile)
         }
     }
+
+    # The 4.0 installer encrypts with the machine-level key when one is valid,
+    # otherwise with its own per-machine key in installer-key.json (state folder
+    # %ProgramData%\Decide4Action\Installer, or D4A_INSTALLER_DATA). It hands that
+    # key to the API service, so this file is the last resort when the service
+    # environment cannot be read.
+    $installerStateFolders = [System.Collections.Generic.List[string]]::new()
+    foreach ($scope in @('Machine', 'Process')) {
+        $installerData = [Environment]::GetEnvironmentVariable('D4A_INSTALLER_DATA', $scope)
+        if (-not [string]::IsNullOrWhiteSpace($installerData)) { $installerStateFolders.Add($installerData.Trim()) | Out-Null }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:ProgramData)) {
+        $installerStateFolders.Add((Join-Path $env:ProgramData 'Decide4Action\Installer')) | Out-Null
+    }
+    foreach ($installerStateFolder in @($installerStateFolders | Select-Object -Unique)) {
+        $installerKeyFile = Join-Path $installerStateFolder 'installer-key.json'
+        if (-not (Test-Path -LiteralPath $installerKeyFile -PathType Leaf)) { continue }
+        try {
+            $installerKey = [IO.File]::ReadAllText($installerKeyFile) | ConvertFrom-Json -ErrorAction Stop
+            Add-D4AKeyCandidate -Key ([string]$installerKey.D4AKEY) -IV ([string]$installerKey.D4AIV) -Source ('installer key file {0}' -f $installerKeyFile)
+        }
+        catch {
+            # An unreadable or malformed key file contributes no key.
+        }
+    }
     return @($candidates.ToArray())
 }
 
@@ -4814,7 +4839,7 @@ function Test-D4ADecryptedTextPlausible {
 
     if ([string]::IsNullOrEmpty($Value)) { return $false }
     foreach ($character in $Value.ToCharArray()) {
-        if ([int]$character -lt 32 -or [int]$character -eq 0xFFFD) { return $false }
+        if ([int]$character -lt 32 -or [int]$character -eq 0x7F -or [int]$character -eq 0xFFFD) { return $false }
     }
     return $true
 }
@@ -5037,12 +5062,31 @@ function Get-D4ADatabaseConfigurationsFromFile {
         $password = Get-D4AJavaScriptTopLevelProperty -ObjectText $objectText -Name 'password'
         $server = Get-D4AJavaScriptTopLevelProperty -ObjectText $objectText -Name 'server'
         $database = Get-D4AJavaScriptTopLevelProperty -ObjectText $objectText -Name 'database'
+        # Decide4Action 4.0 Windows authentication: the installer writes the domain
+        # account as user/password plus a top-level `domain`, which mssql hands to
+        # tedious as an NTLM sign-in. The explicit mssql `authentication: { type:
+        # 'ntlm', options: { userName, password, domain } }` form is read as well.
+        $domain = Get-D4AJavaScriptTopLevelProperty -ObjectText $objectText -Name 'domain'
+        $authenticationText = Get-D4AJavaScriptTopLevelProperty -ObjectText $objectText -Name 'authentication'
+        if ($authenticationText -is [string] -and $authenticationText.TrimStart().StartsWith('{')) {
+            $authenticationType = Get-D4AJavaScriptTopLevelProperty -ObjectText $authenticationText -Name 'type'
+            $authenticationOptions = Get-D4AJavaScriptTopLevelProperty -ObjectText $authenticationText -Name 'options'
+            if ([string]$authenticationType -ieq 'ntlm' -and $authenticationOptions -is [string] -and $authenticationOptions.TrimStart().StartsWith('{')) {
+                $ntlmUser = Get-D4AJavaScriptTopLevelProperty -ObjectText $authenticationOptions -Name 'userName'
+                $ntlmPassword = Get-D4AJavaScriptTopLevelProperty -ObjectText $authenticationOptions -Name 'password'
+                $ntlmDomain = Get-D4AJavaScriptTopLevelProperty -ObjectText $authenticationOptions -Name 'domain'
+                if ($null -ne $ntlmUser) { $user = $ntlmUser }
+                if ($null -ne $ntlmPassword) { $password = $ntlmPassword }
+                if ($null -ne $ntlmDomain) { $domain = $ntlmDomain }
+            }
+        }
         if ($null -eq $user -or $null -eq $password -or $null -eq $server -or $null -eq $database) { continue }
 
         $optionsText = Get-D4AJavaScriptTopLevelProperty -ObjectText $objectText -Name 'options'
         $configs.Add([pscustomobject]@{
                 Name = $declaration.Groups['name'].Value
                 User = [string]$user
+                Domain = if ($domain -is [string]) { $domain.Trim() } else { '' }
                 Password = [string]$password
                 Server = [string]$server
                 Database = [string]$database
@@ -5268,6 +5312,96 @@ function Get-D4ADatabaseDataSourceCandidates {
     return @($candidates.ToArray())
 }
 
+function Test-D4ADatabaseUsesWindowsAccount {
+    param([Parameter(Mandatory = $true)][pscustomobject]$DbConfig)
+
+    $domainProperty = $DbConfig.PSObject.Properties['Domain']
+    return $null -ne $domainProperty -and -not [string]::IsNullOrWhiteSpace([string]$domainProperty.Value)
+}
+
+function Initialize-D4AWindowsLogonType {
+    if ('D4AMonitorWindowsLogon' -as [type]) { return }
+    $source = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+
+public static class D4AMonitorWindowsLogon
+{
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool LogonUser(string userName, string domain, string password, int logonType, int logonProvider, out IntPtr token);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    // Signs in the domain account and runs the action as that account. The monitor
+    // passes only SqlConnection.Open(): SQL Server authenticates the login there,
+    // and the open connection keeps that login afterwards.
+    public static void RunAs(Action action, string userName, string domain, string password, int logonType, int logonProvider)
+    {
+        IntPtr token;
+        if (!LogonUser(userName, domain, password, logonType, logonProvider, out token))
+        {
+            int code = Marshal.GetLastWin32Error();
+            throw new InvalidOperationException("D4A Windows logon failed (Win32 error " + code + ").");
+        }
+        try
+        {
+            using (WindowsIdentity identity = new WindowsIdentity(token))
+            {
+                WindowsIdentity.RunImpersonated(identity.AccessToken, action);
+            }
+        }
+        finally
+        {
+            CloseHandle(token);
+        }
+    }
+}
+'@
+    Add-Type -TypeDefinition $source -Language CSharp -ErrorAction Stop
+}
+
+function Open-D4ADatabaseConnection {
+    param(
+        [Parameter(Mandatory = $true)][System.Data.SqlClient.SqlConnection]$Connection,
+        [Parameter(Mandatory = $true)][pscustomobject]$DbConfig,
+        [AllowNull()][string]$Password,
+        [Parameter(Mandatory = $true)][string]$DataSource
+    )
+
+    if (-not (Test-D4ADatabaseUsesWindowsAccount -DbConfig $DbConfig)) {
+        $Connection.Open()
+        return
+    }
+
+    # The API (mssql/tedious) signs in this account with NTLM. SqlClient has no
+    # equivalent, so the monitor opens the connection while impersonating it:
+    # a network logon for a local SQL Server, new-credentials (outbound only) for
+    # a remote one, then the other type as a fallback.
+    Initialize-D4AWindowsLogonType
+    $logonNetwork = [pscustomobject]@{ Type = 3; Provider = 0; Name = 'network logon' }
+    $logonNewCredentials = [pscustomobject]@{ Type = 9; Provider = 3; Name = 'new-credentials logon' }
+    $serverName = ($DataSource -replace '^(?i)tcp:', '')
+    $logons = if (Test-D4ADatabaseServerIsLocal -Server $serverName) { @($logonNetwork, $logonNewCredentials) } else { @($logonNewCredentials, $logonNetwork) }
+    $failures = [System.Collections.Generic.List[string]]::new()
+    foreach ($logon in $logons) {
+        try {
+            $openConnection = [Action]{ $Connection.Open() }
+            [D4AMonitorWindowsLogon]::RunAs($openConnection, [string]$DbConfig.User, [string]$DbConfig.Domain, $Password, [int]$logon.Type, [int]$logon.Provider)
+            Write-RunLog -Level Info -Category Database -Color DarkGray -Message (
+                'Database connectivity - {0}: signed in with the configured Windows account ({1}).' -f $DbConfig.Database, $logon.Name
+            )
+            return
+        }
+        catch {
+            $failures.Add(('{0}: {1}' -f $logon.Name, (Get-D4ADatabaseSafeFailureDetail -Exception $_.Exception))) | Out-Null
+            if ($Connection.State -ne [System.Data.ConnectionState]::Closed) { $Connection.Close() }
+        }
+    }
+    throw ('D4A Windows account sign-in failed: {0}' -f ($failures -join '; '))
+}
+
 function New-D4ADatabaseConnectionString {
     param(
         [Parameter(Mandatory = $true)][pscustomobject]$DbConfig,
@@ -5282,8 +5416,16 @@ function New-D4ADatabaseConnectionString {
     if (-not [string]::IsNullOrWhiteSpace($Database)) {
         $builder['Initial Catalog'] = $Database
     }
-    $builder['User ID'] = $DbConfig.User
-    $builder['Password'] = $Password
+    if (Test-D4ADatabaseUsesWindowsAccount -DbConfig $DbConfig) {
+        # The domain account signs in through Windows impersonation
+        # (Open-D4ADatabaseConnection); the password never enters the string.
+        $builder['Integrated Security'] = $true
+        $builder['Pooling'] = $false
+    }
+    else {
+        $builder['User ID'] = $DbConfig.User
+        $builder['Password'] = $Password
+    }
     $builder['Connect Timeout'] = $TimeoutSeconds
     $builder['Encrypt'] = ConvertTo-D4ADatabaseBoolean -Value $DbConfig.Encrypt -Default $false
     $builder['TrustServerCertificate'] = ConvertTo-D4ADatabaseBoolean -Value $DbConfig.TrustServerCertificate -Default $true
@@ -5294,14 +5436,33 @@ function Get-D4ADatabaseSafeFailureDetail {
     param([Parameter(Mandatory = $true)][Exception]$Exception)
 
     $message = $Exception.Message
+    # Messages built by this monitor from already-sanitized details are kept as
+    # they are, so the alert shows why every SQL instance attempt failed.
+    if ($message -match '^(?:No SQL instance accepted the configured credentials and database|D4A Windows account sign-in failed)') { return $message }
+    if ($message -match '^D4A Windows logon failed \(Win32 error (?<Code>\d+)\)') {
+        switch ([int]$Matches.Code) {
+            1326 { return 'Windows logon failed: the configured domain account or password was rejected.' }
+            1385 { return 'Windows logon failed: the configured domain account is not granted this logon type on this server.' }
+            1331 { return 'Windows logon failed: the configured domain account is disabled.' }
+            1909 { return 'Windows logon failed: the configured domain account is locked out.' }
+            1330 { return 'Windows logon failed: the configured domain account password has expired.' }
+            1311 { return 'Windows logon failed: no domain controller is available to sign in the configured account.' }
+            default { return ('Windows logon failed (Win32 error {0}).' -f $Matches.Code) }
+        }
+    }
     $number = $null
-    if ($Exception -is [System.Data.SqlClient.SqlException]) {
-        $sqlError = @($Exception.Errors | Select-Object -First 1)
+    # PowerShell wraps .NET method failures (MethodInvocationException); look
+    # through the inner exceptions for the SqlException and its error number.
+    $sqlException = $Exception
+    while ($null -ne $sqlException -and $sqlException -isnot [System.Data.SqlClient.SqlException]) { $sqlException = $sqlException.InnerException }
+    if ($null -ne $sqlException) {
+        $sqlError = @($sqlException.Errors | Select-Object -First 1)
         if ($sqlError.Count -gt 0) { $number = [int]$sqlError[0].Number }
     }
     switch ($number) {
         18456 { return 'Login failed or the configured SQL login is unavailable.' }
         4060 { return 'Login succeeded, but the configured database could not be opened.' }
+        916 { return 'Login succeeded, but the configured login has no access to the configured database.' }
         53 { return 'Database host is unreachable or the SQL Server instance was not found.' }
         2 { return 'Database host is unreachable or the SQL Server instance was not found.' }
         10060 { return 'Database did not respond before the connection timed out.' }
@@ -5572,7 +5733,7 @@ function Test-D4ADatabaseConnectivity {
                         $connectionString = New-D4ADatabaseConnectionString -DbConfig $dbConfig -Password $password `
                             -TimeoutSeconds $DatabaseConnectionTimeoutSeconds -DataSource $dataSource -Database 'master'
                         $connection = [System.Data.SqlClient.SqlConnection]::new($connectionString)
-                        $connection.Open()
+                        Open-D4ADatabaseConnection -Connection $connection -DbConfig $dbConfig -Password $password -DataSource $dataSource
                         $connection.ChangeDatabase([string]$dbConfig.Database)
                         $command = $connection.CreateCommand()
                         $command.CommandTimeout = $DatabaseConnectionTimeoutSeconds

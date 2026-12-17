@@ -6,6 +6,15 @@ The main IT Tools script and the scheduled monitoring component use separate ver
 
 For project context, architecture, and operating procedures, see the [project overview](docs/01-project-overview.md), [technical design](docs/02-technical-design.md), and [technical user guide](docs/03-user-guide.md). `version.txt` and `update-manifest.json` remain the machine-readable sources used by the automatic updater; this changelog is the human-readable release history.
 
+## Monitoring 7.13.1 (Decide4Action 4.0 edition) - 2026-12-17
+
+Database connectivity fixes for servers deployed by the Decide4Action 4.0 installer. IT Tools stays at 7.13.1, and the 3.9 monitor stays at 7.12.1.
+
+- **Alert detail:** when every SQL instance attempt failed, the alert showed only `Database connection test failed. Review the database and monitor logs for the exception details.` because the per-attempt reasons were discarded. The alert now lists each attempted SQL instance with its reason (login rejected, database not accessible, host unreachable, TLS trust, timeout, or Windows logon failure). Password values are never included.
+- **Windows authentication:** the 4.0 installer can configure the API with a domain account (`user`/`password` plus a top-level `domain`, which the API signs in with NTLM). The monitor ignored `domain` and tried the account as a SQL login, which SQL Server rejected while the API worked. The monitor now opens the connection while impersonating that domain account (a network logon for a local SQL Server, a new-credentials logon for a remote one). It also reads the mssql `authentication: { type: 'ntlm', options: { ... } }` form.
+- **Database keys:** the 4.0 installer encrypts passwords with the machine-level `D4AKEY`/`D4AIV` when a valid pair exists, otherwise with its own key in `installer-key.json` (`%ProgramData%\Decide4Action\Installer`, or `D4A_INSTALLER_DATA`). That file is now the last key source tried, after the environment, the instance service environment, and `API\.env`. The decryption itself (AES-256-CBC, base64 key and IV) is unchanged from 3.9 and matches the 4.0 API's `DecryptPassword.js`.
+- **Error classification:** SQL errors wrapped by PowerShell are unwrapped before classification. SQL error 916 (the login has no access to the configured database) now has its own message. A decrypted value containing DEL (0x7F) is rejected as not printable, like the 4.0 installer does.
+
 ## 7.13.1 / Monitoring 7.13.0 (Decide4Action 4.0 edition) - 2026-11-24
 
 - Fixed **Add New Site Monitoring** stopping with `A parameter cannot be found that matches parameter name 'Directory'` during Decide4Action version detection on servers without a `D:` or `E:` drive. `Get-ChildItem -Directory` is a FileSystem-provider parameter that cannot be bound for a path on a missing drive, even with `-ErrorAction SilentlyContinue`. Detection now checks each default `Decide4Action` base folder exists and lists it with .NET, skipping missing drives, missing folders, and unreadable folders.
