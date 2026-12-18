@@ -1,6 +1,6 @@
 #requires -Version 5.1
-# D4A-Monitor-Version: 7.13.1
-# D4A-Monitor-Release-Date: 2026-12-17
+# D4A-Monitor-Version: 7.13.2
+# D4A-Monitor-Release-Date: 2026-12-18
 # D4A-Monitor-Channel: d4a40
 # D4A-Monitor-Platform: 4.0
 
@@ -344,8 +344,8 @@ catch {
 }
 
 $script:ScriptPath = [string]$MyInvocation.MyCommand.Path
-$script:MonitorVersion = '7.13.1'
-$script:MonitorReleaseDate = '2026-12-17'
+$script:MonitorVersion = '7.13.2'
+$script:MonitorReleaseDate = '2026-12-18'
 # The release channel is embedded in the script so the Decide4Action 4.0
 # edition keeps its own update track even when it is deployed or vendored
 # under another filename such as D4A-ScheduledMonitor.ps1.
@@ -4760,22 +4760,24 @@ function Get-D4ADatabaseKeyCandidates {
     $candidates = [System.Collections.Generic.List[object]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     function Add-D4AKeyCandidate {
-        param([AllowNull()][string]$Key, [AllowNull()][string]$IV, [Parameter(Mandatory = $true)][string]$Source)
+        # Not named $IV: in an advanced function -IV is the alias of the common
+        # -InformationVariable parameter, and the call would always throw.
+        param([AllowNull()][string]$Key, [AllowNull()][string]$KeyIV, [Parameter(Mandatory = $true)][string]$Source)
 
-        if ([string]::IsNullOrWhiteSpace($Key) -or [string]::IsNullOrWhiteSpace($IV)) { return }
-        if ($seen.Add(('{0}|{1}' -f $Key, $IV))) {
-            $candidates.Add([pscustomobject]@{ Key = $Key; IV = $IV; Source = $Source }) | Out-Null
+        if ([string]::IsNullOrWhiteSpace($Key) -or [string]::IsNullOrWhiteSpace($KeyIV)) { return }
+        if ($seen.Add(('{0}|{1}' -f $Key, $KeyIV))) {
+            $candidates.Add([pscustomobject]@{ Key = $Key; IV = $KeyIV; Source = $Source }) | Out-Null
         }
     }
 
     foreach ($scope in @('Process', 'Machine', 'User')) {
         Add-D4AKeyCandidate `
             -Key ([Environment]::GetEnvironmentVariable('D4AKEY', $scope)) `
-            -IV ([Environment]::GetEnvironmentVariable('D4AIV', $scope)) `
+            -KeyIV ([Environment]::GetEnvironmentVariable('D4AIV', $scope)) `
             -Source ('{0} environment' -f $scope.ToLowerInvariant())
     }
     try {
-        Add-D4AKeyCandidate -Key (Get-D4AEnvironmentSecret -Name D4AKEY) -IV (Get-D4AEnvironmentSecret -Name D4AIV) -Source 'combined environment scopes'
+        Add-D4AKeyCandidate -Key (Get-D4AEnvironmentSecret -Name D4AKEY) -KeyIV (Get-D4AEnvironmentSecret -Name D4AIV) -Source 'combined environment scopes'
     }
     catch {
         # Decide4Action 4.0 may keep the keys only in the service environment.
@@ -4795,7 +4797,7 @@ function Get-D4ADatabaseKeyCandidates {
     foreach ($service in $orderedServices) {
         $environment = Get-D4AServiceEnvironmentValues -Service $service
         if ($environment.ContainsKey('D4AKEY') -and $environment.ContainsKey('D4AIV')) {
-            Add-D4AKeyCandidate -Key $environment['D4AKEY'] -IV $environment['D4AIV'] -Source ('service environment of {0}' -f $service.Name)
+            Add-D4AKeyCandidate -Key $environment['D4AKEY'] -KeyIV $environment['D4AIV'] -Source ('service environment of {0}' -f $service.Name)
         }
     }
 
@@ -4803,7 +4805,7 @@ function Get-D4ADatabaseKeyCandidates {
         $environmentFile = Join-Path (Split-Path -Parent $ConfigPath) '.env'
         $fileValues = Get-D4AEnvironmentFileValues -Path $environmentFile
         if ($fileValues.ContainsKey('D4AKEY') -and $fileValues.ContainsKey('D4AIV')) {
-            Add-D4AKeyCandidate -Key $fileValues['D4AKEY'] -IV $fileValues['D4AIV'] -Source ('environment file {0}' -f $environmentFile)
+            Add-D4AKeyCandidate -Key $fileValues['D4AKEY'] -KeyIV $fileValues['D4AIV'] -Source ('environment file {0}' -f $environmentFile)
         }
     }
 
@@ -4825,7 +4827,7 @@ function Get-D4ADatabaseKeyCandidates {
         if (-not (Test-Path -LiteralPath $installerKeyFile -PathType Leaf)) { continue }
         try {
             $installerKey = [IO.File]::ReadAllText($installerKeyFile) | ConvertFrom-Json -ErrorAction Stop
-            Add-D4AKeyCandidate -Key ([string]$installerKey.D4AKEY) -IV ([string]$installerKey.D4AIV) -Source ('installer key file {0}' -f $installerKeyFile)
+            Add-D4AKeyCandidate -Key ([string]$installerKey.D4AKEY) -KeyIV ([string]$installerKey.D4AIV) -Source ('installer key file {0}' -f $installerKeyFile)
         }
         catch {
             # An unreadable or malformed key file contributes no key.

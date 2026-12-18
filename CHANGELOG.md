@@ -6,6 +6,10 @@ The main IT Tools script and the scheduled monitoring component use separate ver
 
 For project context, architecture, and operating procedures, see the [project overview](docs/01-project-overview.md), [technical design](docs/02-technical-design.md), and [technical user guide](docs/03-user-guide.md). `version.txt` and `update-manifest.json` remain the machine-readable sources used by the automatic updater; this changelog is the human-readable release history.
 
+## Monitoring 7.13.2 (Decide4Action 4.0 edition) - 2026-12-18
+
+- Fixed false **Database connectivity** alerts on every Decide4Action 4.0 server (all 7.13.x releases). The helper that collects the `D4AKEY`/`D4AIV` sources declared a parameter named `IV`, which conflicts with the `-iv` alias of PowerShell's common `-InformationVariable` parameter. Every call threw `The parameter 'IV' cannot be specified because it conflicts with the parameter alias...`, so the password was never decrypted and SQL Server was never contacted; the error was reported as the generic `Database connection test failed` message. The parameter is renamed. The decryption itself was correct.
+
 ## Monitoring 7.13.1 (Decide4Action 4.0 edition) - 2026-12-17
 
 Database connectivity fixes for servers deployed by the Decide4Action 4.0 installer. IT Tools stays at 7.13.1, and the 3.9 monitor stays at 7.12.1.

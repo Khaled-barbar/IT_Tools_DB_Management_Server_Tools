@@ -50,6 +50,7 @@ These conditions must be respected whenever `IT_Tools_Database_Translations_and_
 - Do not use `PowerShell scripts` as the deployment source after the GitHub release workflow is available.
 - Do not create a local backup of IT Tools when the automatic updater replaces the script. The GitHub release history is the distribution rollback source.
 - Validate PowerShell syntax before committing and after replacing the local script during release verification.
+- Never name a parameter of an advanced function (one with `[CmdletBinding()]` or any `[Parameter()]` attribute) after a common parameter or its alias (`vb`, `db`, `ea`, `wa`, `infa`, `ev`, `wv`, `iv`, `ov`, `ob`, `pv`): the parser accepts it, but every call fails at run time. Scan all scripts for this before a release.
 - Do not execute real database changes while editing unless the user explicitly asks for a live run.
 - Preserve existing user changes and do not revert unrelated work.
 
