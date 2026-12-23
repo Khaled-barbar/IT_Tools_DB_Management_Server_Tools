@@ -1,6 +1,6 @@
 #requires -Version 5.1
-# D4A-Monitor-Version: 7.13.2
-# D4A-Monitor-Release-Date: 2026-12-18
+# D4A-Monitor-Version: 7.14.0
+# D4A-Monitor-Release-Date: 2026-12-23
 # D4A-Monitor-Channel: d4a40
 # D4A-Monitor-Platform: 4.0
 
@@ -66,7 +66,9 @@
 
     Frontend and API endpoints alert only when unavailable. Responses above
     4500 ms are recorded in error_log without an email alert. CPU and RAM alert
-    only after two consecutive monitor runs at 90% or more. NSSM server.log
+    only after two consecutive monitor runs over their threshold: CPU at 90% or
+    more, RAM with 500 MB or less free. MemoryAlertThreshold changes the RAM
+    threshold: free memory ("500MB") or used memory ("90%"). NSSM server.log
     rotation events, plus harmless pipe-ended output-read events, are excluded.
     Service-related alerts also require two immediately consecutive failed
     monitoring runs so a successful Watchdog restart can resolve the first run.
@@ -329,7 +331,11 @@ param(
     # A running 4.0 Watchdog service whose newest log is older than this is
     # reported as log-only evidence.
     [ValidateRange(5, 1440)]
-    [int]$WatchdogLogStaleMinutes = 30
+    [int]$WatchdogLogStaleMinutes = 30,
+
+    # Memory alert threshold. "500MB" (or 500) alerts when free memory is at or
+    # below that value; "90%" alerts when used memory is at or above it.
+    [string]$MemoryAlertThreshold = '500MB'
 )
 
 Set-StrictMode -Version 2.0
@@ -344,8 +350,8 @@ catch {
 }
 
 $script:ScriptPath = [string]$MyInvocation.MyCommand.Path
-$script:MonitorVersion = '7.13.2'
-$script:MonitorReleaseDate = '2026-12-18'
+$script:MonitorVersion = '7.14.0'
+$script:MonitorReleaseDate = '2026-12-23'
 # The release channel is embedded in the script so the Decide4Action 4.0
 # edition keeps its own update track even when it is deployed or vendored
 # under another filename such as D4A-ScheduledMonitor.ps1.
@@ -1213,6 +1219,7 @@ function Import-MonitorConfiguration {
         AutomaticUpdateEnabled     = 'Bool'
         DataCollectorSqlFreshnessAlerts = 'Bool'
         WatchdogLogStaleMinutes    = 'Int'
+        MemoryAlertThreshold       = 'String'
     }
 
     foreach ($settingName in $settingMap.Keys) {
@@ -1467,6 +1474,7 @@ function Test-MonitorConfigurationValues {
     }
 
     $null = Get-NssmExcludedLogRotationEventIds
+    $null = Get-MonitorMemoryAlertThreshold
     if ($DataCollectorLastHealthyWarningMinutes -ge $DataCollectorLastHealthyCriticalMinutes) {
         throw 'DataCollectorLastHealthyWarningMinutes must be lower than DataCollectorLastHealthyCriticalMinutes.'
     }
@@ -1706,7 +1714,8 @@ function Show-MonitorConfiguration {
     [pscustomobject]@{
         HttpTimeoutSeconds                  = $HttpTimeoutSeconds
         EndpointSlowLogMs                   = $script:EndpointSlowLogMs
-        ResourceAlertPercent                = $script:ResourceAlertPercent
+        CpuAlertPercent                     = $script:ResourceAlertPercent
+        MemoryAlertThreshold                = (Get-MonitorMemoryAlertThreshold).Text
         ResourceConsecutiveRunsRequired     = $script:ResourceConsecutiveRunsRequired
         DiskCriticalFreeGb                  = $script:DiskCriticalFreeGb
         DiskCriticalUsedPercent             = $script:DiskCriticalUsedPercent
@@ -1871,7 +1880,9 @@ without an email alert.
 Frontend and API endpoints notify only when they are unreachable. Slow
 responses over 4500 ms are retained in error_log without an email alert. CPU
 and memory readings are also retained in error_log; they alert only after two
-consecutive monitor runs at 90% or higher. A recovered API retry is included
+consecutive monitor runs over their threshold: CPU at 90% or higher, memory with
+500 MB or less free (MemoryAlertThreshold, for example "500MB" free or "90%"
+used). A recovered API retry is included
 in daily results but does not send a normal notification. NSSM output-file
 rotation events 1063 and 1077, and the known harmless "Failed to read output"
 pipe-ended event, are excluded. Windows-event warnings and errors are written
@@ -2027,7 +2038,8 @@ failure 3. LastHealthy older than 5 minutes is a warning; older than 10 minutes
 is critical. Nginx alerts require more than 20 matching errors per minute for
 two consecutive minutes. Frontend and API endpoints notify only when
 unreachable; responses over 4500 ms are logged without a notification. CPU and RAM
-notify only after two consecutive monitor runs at 90% or higher. NSSM
+notify only after two consecutive monitor runs over their threshold: CPU at 90%
+or higher, RAM with 500 MB or less free (MemoryAlertThreshold). NSSM
 server.log rotation events 1063 and 1077, and the harmless pipe-ended output
 read event, are excluded. All relevant Windows events are log-only because
 service availability is checked separately. Disk space alerts only at 5 GB
@@ -2153,7 +2165,8 @@ Log-only evidence (daily summary, no immediate notification):
 
 Useful JSON settings: D4ABaseFolder, ApplicationPerformanceEndpoints,
 AutomaticUpdateEnabled (false for a copy managed by the D4A installer),
-DataCollectorSqlFreshnessAlerts, WatchdogLogStaleMinutes.
+DataCollectorSqlFreshnessAlerts, WatchdogLogStaleMinutes, MemoryAlertThreshold
+("500MB" = free memory, "90%" = used memory).
 Run -ShowConfiguration to see the discovered instances and API ports.
 '@
 }
@@ -5904,7 +5917,28 @@ function Test-ApiListener {
     }
 }
 
+function Get-MonitorMemoryAlertThreshold {
+    $match = [regex]::Match([string]$MemoryAlertThreshold, '^\s*(\d{1,7})\s*(MB|%)?\s*$', 'IgnoreCase')
+    if (-not $match.Success) {
+        throw "MemoryAlertThreshold must be free memory such as 500MB or used memory such as 90%. Current value: '$MemoryAlertThreshold'."
+    }
+
+    $value = [int]$match.Groups[1].Value
+    if ($value -lt 1) { throw 'MemoryAlertThreshold must be greater than 0.' }
+    $isPercent = $match.Groups[2].Value -eq '%'
+    if ($isPercent -and $value -gt 100) {
+        throw "MemoryAlertThreshold cannot be higher than 100%. Current value: '$MemoryAlertThreshold'."
+    }
+
+    return [pscustomobject]@{
+        Value     = $value
+        IsPercent = $isPercent
+        Text      = if ($isPercent) { "$value% used" } else { "$value MB free" }
+    }
+}
+
 function Test-MemoryHealth {
+    $threshold = Get-MonitorMemoryAlertThreshold
     $operatingSystem = @(Get-SystemClassInstance -ClassName Win32_OperatingSystem) | Select-Object -First 1
     if ($null -eq $operatingSystem -or [double]$operatingSystem.TotalVisibleMemorySize -le 0) {
         throw 'Windows did not return valid memory totals.'
@@ -5915,20 +5949,22 @@ function Test-MemoryHealth {
     $usedPercent = [Math]::Round((($totalKb - $freeKb) / $totalKb) * 100, 1)
     $usedGb = [Math]::Round(($totalKb - $freeKb) / 1MB, 2)
     $totalGb = [Math]::Round($totalKb / 1MB, 2)
-    $message = '{0}% used ({1} GB of {2} GB)' -f $usedPercent, $usedGb, $totalGb
+    $freeMb = [Math]::Round($freeKb / 1KB)
+    $message = '{0}% used ({1} GB of {2} GB); {3} MB free' -f $usedPercent, $usedGb, $totalGb, $freeMb
+    $isHigh = if ($threshold.IsPercent) { $usedPercent -ge $threshold.Value } else { ($freeKb / 1KB) -le $threshold.Value }
 
-    if ($usedPercent -ge $script:ResourceAlertPercent) {
+    if ($isHigh) {
         $consecutiveHigh = Update-MonitorResourceConsecutiveHigh -Resource Memory -IsHigh $true
         if ($consecutiveHigh -ge $script:ResourceConsecutiveRunsRequired) {
             Add-MonitorResult -Severity Alert -Category Server -Check Memory -Message (
-                '{0}; alert threshold={1}%; consecutive high runs={2}; email notification is eligible.' -f
-                    $message, $script:ResourceAlertPercent, $consecutiveHigh
+                '{0}; alert threshold={1}; consecutive high runs={2}; email notification is eligible.' -f
+                    $message, $threshold.Text, $consecutiveHigh
             )
         }
         else {
             Add-MonitorResult -Severity Warning -Category Server -Check Memory -Message (
-                '{0}; threshold={1}%; consecutive high runs={2}/{3}; logged without an email notification.' -f
-                    $message, $script:ResourceAlertPercent, $consecutiveHigh, $script:ResourceConsecutiveRunsRequired
+                '{0}; threshold={1}; consecutive high runs={2}/{3}; logged without an email notification.' -f
+                    $message, $threshold.Text, $consecutiveHigh, $script:ResourceConsecutiveRunsRequired
             ) -NotificationEligible:$false
         }
     }

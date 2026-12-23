@@ -22,7 +22,7 @@ Developer: Khaled Barbar
 | Technologies | Windows PowerShell 5.1, SQL Server, Windows Server, Task Scheduler, GitHub |
 | Core areas | Database tools, local server and file tools, site monitoring, intervention logs |
 | Distribution | GitHub-hosted releases with automatic version and SHA-256 validation |
-| Current release | IT Tools 7.13.0; Monitoring 7.12.1 (Decide4Action 3.9.x) and 7.13.0 (Decide4Action 4.0 edition) |
+| Current release | IT Tools 7.13.0; Monitoring 7.12.1 (Decide4Action 3.9.x) and 7.14.0 (Decide4Action 4.0 edition) |
 
 ## Why it exists
 

@@ -15,12 +15,12 @@
     "sha256": "A740D84927CDFE49A0214F6D0E5CA53066824D0AF465B8EE3644794A1641FEC0"
   },
   "d4a40Monitoring": {
-    "version": "7.13.2",
-    "releaseDate": "2026-12-18",
+    "version": "7.14.0",
+    "releaseDate": "2026-12-23",
     "scriptPath": "D4A-ScheduledMonitor-4_0.ps1",
     "versionFile": "monitor-4_0-version.txt",
     "platform": "4.0",
-    "sha256": "7EC35B1DDD2F37F65D0AE60934470AEBB7DAE8D09B09EB7F813527DF43DCB660"
+    "sha256": "0F2F348DADF0044E2345604A0D30FD91022C51496189CC0DA7E6AB83BC691907"
   },
   "files": [
     {
@@ -41,7 +41,7 @@
     },
     {
       "path": "D4A-ScheduledMonitor-4_0.ps1",
-      "sha256": "7EC35B1DDD2F37F65D0AE60934470AEBB7DAE8D09B09EB7F813527DF43DCB660"
+      "sha256": "0F2F348DADF0044E2345604A0D30FD91022C51496189CC0DA7E6AB83BC691907"
     },
     {
       "path": "monitor-version.txt",
@@ -49,7 +49,7 @@
     },
     {
       "path": "monitor-4_0-version.txt",
-      "sha256": "52B7CEFF65C0CE97AB662965551B2EF418FACF921B7A8D705C0F536B120CEBBF"
+      "sha256": "DB9B8B1952E1FD1A7AEF2488C184BCE49C477C89278CBE74BEA3B6F28453AC5C"
     },
     {
       "path": "IT_Tools_Database_Translations_and_Server_Checks.ps1",
