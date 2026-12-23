@@ -212,7 +212,7 @@ Monitoring logic was refined using observed production alerts:
 
 - frontend and API latency above 4,500 ms is logged but does not alert; only unreachability can alert;
 - API probes retry before failure;
-- CPU and memory require two consecutive runs at or above 90 percent before email notification;
+- CPU and memory require two consecutive runs over their threshold before notification: 90 percent used, except memory in the 4.0 edition, which uses `MemoryAlertThreshold` (default 500 MB free);
 - Data Collector service state is checked before interpreting SQL health evidence;
 - a running Data Collector does not alert on one SQL timeout; persistent failures and LastHealthy age drive severity;
 - Nginx requires more than 20 matching errors per minute for two consecutive minutes;
