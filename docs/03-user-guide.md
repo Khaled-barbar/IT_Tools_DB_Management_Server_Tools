@@ -480,6 +480,7 @@ On a server upgraded from 3.9 to Decide4Action 4.0, open **Update Existing Monit
 | `AutomaticUpdateEnabled` | `false` only for a copy managed by the Decide4Action installer |
 | `DataCollectorSqlFreshnessAlerts` | `true` to notify when no Data Collector event reached SQL within the critical threshold |
 | `WatchdogLogStaleMinutes` | Inactivity threshold for the 4.0 Watchdog log |
+| `MemoryAlertThreshold` | Memory alert threshold: free memory such as `"500MB"` (default) or used memory such as `"90%"` |
 | `WatchdogLogRoot` | 4.0 Watchdog log folder, only when it is not found automatically |
 
 ### Update Existing Monitoring Settings
@@ -550,8 +551,8 @@ Normal endpoint behavior:
 
 - slow frontend/API response above 4,500 ms: log only;
 - unreachable endpoint after retries: alert if not covered by a rule;
-- CPU or RAM at least 90 percent for one run: log only;
-- CPU or RAM at least 90 percent for two consecutive runs: alert;
+- CPU or RAM over its threshold for one run: log only;
+- CPU or RAM over its threshold for two consecutive runs: alert. The threshold is 90 percent used, except RAM in the 4.0 edition: 500 MB or less free, adjustable with `MemoryAlertThreshold`;
 - Data Collector SQL timeout while service runs: degrade/retry before persistent alert;
 - Nginx errors: alert only above 20 errors/minute for two consecutive minutes;
 - relevant Windows event warning/error while services remain available: `error_log` and daily/test reports only;
